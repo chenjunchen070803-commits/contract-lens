@@ -1,0 +1,13 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {parseCSV,inferContract,validate,drift,isDate,checkContract} from '../src/core.mjs';
+test('CSV: BOM, CRLF, embedded newlines, escaped quotes and trailing empty fields',()=>{assert.deepEqual(parseCSV('\uFEFFa,b,c\r\n"x\ny","a""b",\r\n'),{headers:['a','b','c'],rows:[['x\ny','a"b','']]});});
+test('CSV: rejects malformed quotes, duplicate headers, blank names, ragged rows',()=>{for(const csv of ['a,a\nx,y','a,\nx,y','a,b\nx','a\n"bad','a\nx"y','a\n"x"z'])assert.throws(()=>parseCSV(csv));});
+test('CSV: quoted empty final record is retained',()=>assert.deepEqual(parseCSV('a\n""').rows,[['']]));
+test('CSV: prototype-like column names remain plain data',()=>{const d=parseCSV('__proto__,constructor\na,b');assert.equal(validate(d,inferContract(d)).valid,true);});
+test('Contract: leading zero identifiers are strings',()=>assert.equal(inferContract(parseCSV('id\n001\n002')).columns[0].type,'string'));
+test('Contract: rejects empty baseline',()=>assert.throws(()=>inferContract(parseCSV('id'))));
+test('Dates: rejects overflow and accepts leap days',()=>{assert.equal(isDate('2026-02-30'),false);assert.equal(isDate('2024-02-29'),true);assert.equal(isDate('2026-02-29'),false);});
+test('Contract: exact row errors and multiple rules',()=>{const c={version:1,columns:[{name:'id',type:'string',required:true,unique:true},{name:'n',type:'number',required:true,unique:false,min:0,max:10}]};const r=validate(parseCSV('id,n\na,2\na,11\n,NaN'),c);assert.equal(r.valid,false);assert.equal(r.badRows,2);assert.deepEqual(r.issues.map(i=>[i.row,i.rule]),[[3,'unique'],[4,'required'],[3,'max'],[4,'type']]);});
+test('Contract: schema issues do not pretend to be bad data rows',()=>{const c=inferContract(parseCSV('a\nx'));const r=validate(parseCSV('b\nx'),c);assert.equal(r.badRows,0);assert.deepEqual(r.issues.map(i=>i.rule),['missing','extra']);});
+test('Contract: malformed imported rules rejected',()=>{for(const columns of [[{name:'a',type:'unknown'}],[{name:'a',type:'number',required:true,unique:false,min:3,max:1}],[{name:'a',type:'string',required:'false',unique:false}]])assert.throws(()=>checkContract({version:1,columns}));});
+test('Drift: means, missingness and new columns',()=>{const d=drift(parseCSV('n\n1\n3'),parseCSV('n,new\n4,a\n,b'));assert.equal(d[0].meanDelta,2);assert.equal(d[0].missingDelta,.5);assert.equal(d[1].newColumn,true);});
